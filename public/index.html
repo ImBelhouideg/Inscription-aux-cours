@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Inscription aux cours</title>
+</head>
+<body>
+  <h1>Inscription aux cours</h1>
+
+  <section id="login">
+    <input id="email" type="email" placeholder="E-mail">
+    <input id="password" type="password" placeholder="Mot de passe">
+    <button id="btn-login">Se connecter</button>
+  </section>
+
+  <p id="message" style="color:#b00"></p>
+
+  <section id="app" hidden>
+    <p>Connecté : <strong id="who"></strong>
+       <button id="btn-logout">Déconnexion</button></p>
+
+    <h2>Cours</h2>
+    <ul id="courses"></ul>
+
+    <h2>Mes inscriptions</h2>
+    <ul id="mine"></ul>
+  </section>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAuth, connectAuthEmulator, signInWithEmailAndPassword,
+             signOut, onAuthStateChanged }
+      from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import { getFirestore, connectFirestoreEmulator, collection, doc, setDoc,
+             onSnapshot, query, where, serverTimestamp }
+      from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // En émulateur, seul projectId compte : la clé est factice, rien de secret ici.
+    const app = initializeApp({ apiKey: "demo-key", projectId: "inscription-aux-cours-9a8bf" });
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    connectAuthEmulator(auth, "http://127.0.0.1:9099");
+    connectFirestoreEmulator(db, "127.0.0.1", 8085); // ton port Firestore
+
+    const $ = (id) => document.getElementById(id);
+    const msg = (t) => { $("message").textContent = t; };
+    let unsubscribers = [];
+
+    $("btn-login").onclick = async () => {
+      msg("");
+      try {
+        await signInWithEmailAndPassword(auth, $("email").value, $("password").value);
+      } catch (e) { msg("Connexion impossible : " + e.code); }
+    };
+    $("btn-logout").onclick = () => signOut(auth);
+
+    onAuthStateChanged(auth, (user) => {
+      unsubscribers.forEach((u) => u());
+      unsubscribers = [];
+      $("login").hidden = !!user;
+      $("app").hidden = !user;
+      if (!user) return;
+      $("who").textContent = user.email;
+
+      // Liste des cours (mise à jour en direct)
+      unsubscribers.push(onSnapshot(collection(db, "courses"), (snap) => {
+        $("courses").replaceChildren();
+        snap.forEach((d) => {
+          const c = d.data();
+          const li = document.createElement("li");
+          li.textContent = `${c.title} (${c.enrolledCount}/${c.capacity}) `;
+          const btn = document.createElement("button");
+          btn.textContent = "S'inscrire";
+          btn.onclick = () => enroll(user, d.id);
+          li.appendChild(btn);
+          $("courses").appendChild(li);
+        });
+      }));
+
+      // Mes inscriptions : la requête filtre sur uid, comme l'exigent les règles
+      const q = query(collection(db, "registrations"), where("uid", "==", user.uid));
+      unsubscribers.push(onSnapshot(q, (snap) => {
+        $("mine").replaceChildren();
+        snap.forEach((d) => {
+          const r = d.data();
+          const li = document.createElement("li");
+          li.textContent = `${r.courseId} : ${r.status}`;
+          $("mine").appendChild(li);
+        });
+      }));
+    });
+
+    async function enroll(user, courseId) {
+      msg("");
+      try {
+        await setDoc(doc(db, "registrations", `${user.uid}_${courseId}`), {
+          uid: user.uid,
+          courseId,
+          status: "pending",
+          createdAt: serverTimestamp(),
+        });
+      } catch (e) {
+        msg(e.code === "permission-denied"
+          ? "Inscription refusée (déjà inscrit ?)"
+          : "Erreur : " + e.code);
+      }
+    }
+  </script>
+</body>
+</html>
